@@ -1,31 +1,31 @@
 import { defineConfig } from "astro/config";
 import cloudflare from "@astrojs/cloudflare";
+import { spglslAngleCompile, SpglslAngleCompileError } from "spglsl";
 
-function minifyGlsl(source: string): string {
-    return source
-        .replace(/\/\*[\s\S]*?\*\//g, "")
-        .replace(/\/\/[^\n]*/g, "")
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .map((line) => (line.startsWith("#") ? `${line}\n` : line.replace(/\s+/g, " ")))
-        .join("\n")
-        .replace(/\s*([=*/<>!&|?:;,(){}])\s*/g, "$1")
-        .replace(/([^+\s])\s*\+\s*([^+\s])/g, "$1+$2")
-        .replace(/([^-\s])\s*-\s*([^-\s])/g, "$1-$2")
-        .trim();
-}
-
-function glslMinifyPlugin() {
+function spglslRawPlugin() {
     return {
-        name: "vite-plugin-glsl-minify",
-        transform(code: string, id: string) {
+        name: "vite-plugin-spglsl-raw",
+        async transform(code: string, id: string) {
             if (!/\.(vert|frag|glsl)\?raw$/.test(id)) return null;
             const match = code.match(/^export default (".*");?\s*$/s);
             if (!match) return null;
+
+            const filePath = id.replace(/\?raw$/, "");
             const source = JSON.parse(match[1]) as string;
+            const result = await spglslAngleCompile({
+                mainFilePath: filePath,
+                mainSourceCode: source,
+                compileMode: "Optimize",
+                minify: true,
+                mangle: true,
+            });
+
+            if (!result.valid || !result.output) {
+                throw new SpglslAngleCompileError(result);
+            }
+
             return {
-                code: `export default ${JSON.stringify(minifyGlsl(source))};`,
+                code: `export default ${JSON.stringify(result.output)};`,
                 map: null,
             };
         },
@@ -34,7 +34,7 @@ function glslMinifyPlugin() {
 
 export default defineConfig({
     vite: {
-        plugins: [glslMinifyPlugin()],
+        plugins: [spglslRawPlugin()],
     },
     adapter: cloudflare(),
 });
