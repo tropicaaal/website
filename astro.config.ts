@@ -15,9 +15,9 @@ function spglslRawPlugin() {
             const result = await spglslAngleCompile({
                 mainFilePath: filePath,
                 mainSourceCode: source,
-                compileMode: "Optimize",
+                compileMode: "Validate",
                 minify: true,
-                mangle: true,
+                mangle: false,
             });
 
             if (!result.valid || !result.output) {
