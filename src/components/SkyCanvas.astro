@@ -1,0 +1,491 @@
+---
+import vertexSource from "../shaders/sky.vert?raw";
+import fragmentSource from "../shaders/sky.frag?raw";
+---
+
+<canvas id="glcanvas" aria-hidden="true" data-vs={vertexSource} data-fs={fragmentSource}></canvas>
+
+<style>
+    #glcanvas {
+        image-rendering: pixelated;
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100vh;
+        display: block;
+        z-index: 0;
+        pointer-events: none;
+    }
+</style>
+
+<script>
+    const canvas = document.getElementById("glcanvas") as HTMLCanvasElement | null;
+    if (canvas) {
+        const gl = canvas.getContext("webgl", {
+            alpha: false,
+            depth: false,
+            stencil: false,
+            antialias: false,
+            powerPreference: "high-performance",
+        });
+
+        if (gl) {
+            const compileShader = (type: number, source: string) => {
+                const shader = gl.createShader(type);
+                if (!shader) return null;
+                gl.shaderSource(shader, source);
+                gl.compileShader(shader);
+                if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+                    console.error(gl.getShaderInfoLog(shader));
+                    gl.deleteShader(shader);
+                    return null;
+                }
+                return shader;
+            };
+
+            const vs = compileShader(gl.VERTEX_SHADER, canvas.dataset.vs ?? "");
+            const fs = compileShader(gl.FRAGMENT_SHADER, canvas.dataset.fs ?? "");
+            const program = gl.createProgram();
+
+            if (vs && fs && program) {
+                gl.attachShader(program, vs);
+                gl.attachShader(program, fs);
+                gl.linkProgram(program);
+
+                if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+                    console.error(gl.getProgramInfoLog(program));
+                } else {
+                    gl.useProgram(program);
+
+                    const buf = gl.createBuffer();
+                    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+                    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+
+                    const posLoc = gl.getAttribLocation(program, "a_position");
+                    gl.enableVertexAttribArray(posLoc);
+                    gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+
+                    const resLoc = gl.getUniformLocation(program, "u_resolution");
+                    const timeLoc = gl.getUniformLocation(program, "u_time");
+                    const scrollVHLoc = gl.getUniformLocation(program, "u_scrollVH");
+                    const bottomShiftLoc = gl.getUniformLocation(program, "u_bottomShift");
+                    const seedLoc = gl.getUniformLocation(program, "u_seed");
+                    const loadTimeLoc = gl.getUniformLocation(program, "u_loadTime");
+                    const nodeOffLoc = gl.getUniformLocation(program, "u_nodeColorOffset");
+                    const moonPosLoc = gl.getUniformLocation(program, "u_moonPos");
+                    const sunDirLoc = gl.getUniformLocation(program, "u_sunDir");
+                    const circlesLoc = gl.getUniformLocation(program, "u_circles[0]");
+                    const cStartLoc = gl.getUniformLocation(program, "u_circleStart[0]");
+                    const linesLoc = gl.getUniformLocation(program, "u_lines[0]");
+
+                    // Dedicated lightweight gl.POINTS pass for astrolabe intersection nodes
+                    const nodeVS = compileShader(
+                        gl.VERTEX_SHADER,
+                        `
+                        attribute vec2 a_pos;
+                        attribute vec3 a_color;
+                        attribute float a_reveal;
+                        uniform vec2 u_resolution;
+                        uniform float u_scrollVH;
+                        uniform float u_bottomShift;
+                        varying vec3 v_color;
+                        varying float v_reveal;
+                        varying float v_fade;
+                        void main() {
+                            vec2 wuv = a_pos;
+                            float wuvLowY = wuv.y + u_bottomShift;
+                            float fade = smoothstep(-0.92, -0.20, wuv.y) * smoothstep(-0.92, -0.38, wuvLowY);
+                            vec2 uv = vec2(wuv.x, wuv.y + u_scrollVH);
+                            float aspect = u_resolution.x / max(u_resolution.y, 1.0);
+                            vec2 ndc = vec2(uv.x / aspect, uv.y) * 2.0;
+                            float scale = mix(0.30, 1.0, smoothstep(0.0, 0.75, a_reveal)) + sin(a_reveal * 3.14159) * 0.14;
+                            float pxRadius = 0.0042 * scale * 2.6 * u_resolution.y;
+                            gl_Position = vec4(ndc, 0.0, 1.0);
+                            gl_PointSize = max(1.0, pxRadius * 2.0) * step(0.001, a_reveal) * step(0.001, fade);
+                            v_color = a_color;
+                            v_reveal = a_reveal;
+                            v_fade = fade;
+                        }
+                        `,
+                    );
+                    const nodeFS = compileShader(
+                        gl.FRAGMENT_SHADER,
+                        `
+                        precision highp float;
+                        varying vec3 v_color;
+                        varying float v_reveal;
+                        varying float v_fade;
+                        void main() {
+                            float d = length(gl_PointCoord - 0.5) * 2.0;
+                            if (d > 1.0) discard;
+                            float dotMask = smoothstep(0.45, 0.30, d);
+                            float popFlash = sin(v_reveal * 3.14159) * (1.0 - step(0.999, v_reveal)) * 0.18;
+                            float glow = (1.0 - d) * (0.09 + popFlash);
+                            float alpha = clamp((dotMask * 0.72 + glow) * v_fade * v_reveal, 0.0, 1.0);
+                            gl_FragColor = vec4(v_color, alpha);
+                        }
+                        `,
+                    );
+                    const nodeProgram = gl.createProgram();
+                    if (nodeVS && nodeFS && nodeProgram) {
+                        gl.attachShader(nodeProgram, nodeVS);
+                        gl.attachShader(nodeProgram, nodeFS);
+                        gl.linkProgram(nodeProgram);
+                    }
+                    const nodeResLoc = nodeProgram ? gl.getUniformLocation(nodeProgram, "u_resolution") : null;
+                    const nodeScrollLoc = nodeProgram ? gl.getUniformLocation(nodeProgram, "u_scrollVH") : null;
+                    const nodeShiftLoc = nodeProgram ? gl.getUniformLocation(nodeProgram, "u_bottomShift") : null;
+                    const nodePosAttr = nodeProgram ? gl.getAttribLocation(nodeProgram, "a_pos") : -1;
+                    const nodeColAttr = nodeProgram ? gl.getAttribLocation(nodeProgram, "a_color") : -1;
+                    const nodeRevAttr = nodeProgram ? gl.getAttribLocation(nodeProgram, "a_reveal") : -1;
+                    const nodeVBO = gl.createBuffer();
+
+                    const NODE_PALETTE: [number, number, number][] = [
+                        [0.68, 0.32, 0.20],
+                        [0.66, 0.64, 0.44],
+                        [0.24, 0.40, 0.60],
+                        [0.64, 0.26, 0.38],
+                        [0.28, 0.54, 0.50],
+                        [0.48, 0.28, 0.50],
+                        [0.70, 0.68, 0.58],
+                    ];
+
+                    const rand = (min: number, max: number) => min + Math.random() * (max - min);
+                    const seedX = rand(1.0, 950.0);
+                    const seedY = rand(1.0, 950.0);
+                    const nodeColorOffset = Math.floor(Math.random() * 7);
+
+                    const moonPos: [number, number] = [rand(-0.46, -0.22), rand(-0.98, -0.88)];
+                    const sunDir: [number, number, number] = [
+                        rand(-0.88, -0.72),
+                        rand(-0.44, -0.22),
+                        rand(-0.56, -0.34),
+                    ];
+
+                    const baseCircles = [
+                        [0.18, 0.3, 0.42],
+                        [-0.08, 0.22, 0.48],
+                        [0.45, -0.05, 0.44],
+                        [-0.35, 0.05, 0.55],
+                        [0.05, -0.38, 0.62],
+                        [0.32, 0.48, 0.34],
+                    ];
+                    const circleData = new Float32Array(18);
+                    const circleStarts = new Float32Array(6);
+                    for (let i = 0; i < 6; i++) {
+                        circleData[i * 3 + 0] = baseCircles[i][0] + rand(-0.075, 0.075);
+                        circleData[i * 3 + 1] = baseCircles[i][1] + rand(-0.065, 0.065);
+                        circleData[i * 3 + 2] = baseCircles[i][2] + rand(-0.055, 0.055);
+                        circleStarts[i] = rand(0, Math.PI * 2);
+                    }
+
+                    const makeLine = (ox: number, oy: number, dx: number, dy: number) => {
+                        const jdx = dx + rand(-0.18, 0.18);
+                        const jdy = dy + rand(-0.18, 0.18);
+                        const len = Math.hypot(jdx, jdy) || 1;
+                        return [ox + rand(-0.08, 0.08), oy + rand(-0.08, 0.08), jdx / len, jdy / len];
+                    };
+                    const lineData = new Float32Array([
+                        ...makeLine(-0.5, -0.15, 1.0, 0.52),
+                        ...makeLine(-0.5, -0.45, 1.0, 0.28),
+                    ]);
+
+                    gl.uniform2f(seedLoc, seedX, seedY);
+                    gl.uniform1f(nodeOffLoc, nodeColorOffset);
+                    gl.uniform2f(moonPosLoc, moonPos[0], moonPos[1]);
+                    gl.uniform3f(sunDirLoc, sunDir[0], sunDir[1], sunDir[2]);
+                    gl.uniform3fv(circlesLoc, circleData);
+                    gl.uniform1fv(cStartLoc, circleStarts);
+                    gl.uniform4fv(linesLoc, lineData);
+
+                    // CPU-side astrolabe intersection & node-reveal helpers (eliminates nested loops in fragment shader)
+                    const MAX_NODES = 48;
+                    // 6 floats per node: x, y, r, g, b, reveal
+                    const nodeBuf = new Float32Array(MAX_NODES * 6);
+                    let nodeCount = 0;
+                    const TAU = Math.PI * 2;
+                    const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
+                    const smoothstep = (e0: number, e1: number, x: number) => {
+                        const t = clamp((x - e0) / (e1 - e0), 0, 1);
+                        return t * t * (3 - 2 * t);
+                    };
+                    const fract = (x: number) => x - Math.floor(x);
+                    const easeOutCubic = (t: number) => {
+                        const inv = 1 - clamp(t, 0, 1);
+                        return 1 - inv * inv * inv;
+                    };
+
+                    const circleBloom = (
+                        px: number,
+                        py: number,
+                        cx: number,
+                        cy: number,
+                        startAng: number,
+                        prog: number,
+                        rawProg: number,
+                    ) => {
+                        if (prog <= 0) return 0;
+                        const ang = fract((Math.atan2(py - cy, px - cx) - startAng) / TAU);
+                        return smoothstep(0, 0.12, prog + Math.max(0, rawProg - 1) - ang);
+                    };
+
+                    const lineBloom = (
+                        px: number,
+                        py: number,
+                        ox: number,
+                        oy: number,
+                        dx: number,
+                        dy: number,
+                        aspect: number,
+                        prog: number,
+                        rawProg: number,
+                    ) => {
+                        if (prog <= 0) return 0;
+                        const halfW = 0.5 * aspect;
+                        const dxSafe = Math.max(Math.abs(dx), 0.001) * (dx >= 0 ? 1 : -1);
+                        const sLeft = (-halfW - ox) / dxSafe;
+                        const sRight = (halfW - ox) / dxSafe;
+                        const sStart = Math.min(sLeft, sRight) - 0.04;
+                        const sEnd = Math.max(sLeft, sRight) + 0.04;
+                        const s = (px - ox) * dx + (py - oy) * dy;
+                        const sn = (s - sStart) / Math.max(sEnd - sStart, 0.001);
+                        return smoothstep(0, 0.12, prog + Math.max(0, rawProg - 1) - sn);
+                    };
+
+                    const updateNodes = (t: number, loadT: number, aspect: number) => {
+                        const driftT = t * 0.02;
+                        const cx: number[] = [];
+                        const cy: number[] = [];
+                        const cr: number[] = [];
+                        const cProg: number[] = [];
+                        const cRaw: number[] = [];
+
+                        for (let i = 0; i < 6; i++) {
+                            cx[i] = circleData[i * 3 + 0] + (i === 0 ? Math.sin(driftT) * 0.015 : 0);
+                            cy[i] = circleData[i * 3 + 1] + (i === 1 ? Math.cos(driftT) * 0.015 : 0);
+                            cr[i] = circleData[i * 3 + 2];
+                            const raw = (loadT - (0.12 + i * 0.18)) / (1.25 + i * 0.08);
+                            cRaw[i] = Math.max(0, raw);
+                            cProg[i] = easeOutCubic(raw);
+                        }
+
+                        const lProg: number[] = [];
+                        const lRaw: number[] = [];
+                        for (let i = 0; i < 2; i++) {
+                            const raw = (loadT - (0.5 + i * 0.28)) / 1.15;
+                            lRaw[i] = Math.max(0, raw);
+                            lProg[i] = easeOutCubic(raw);
+                        }
+
+                        let count = 0;
+                        let colorIdx = 0;
+
+                        const pushNode = (x: number, y: number, idx: number, rev: number) => {
+                            if (count >= MAX_NODES) return;
+                            const col = NODE_PALETTE[(idx + nodeColorOffset) % 7];
+                            const o = count * 6;
+                            nodeBuf[o + 0] = x;
+                            nodeBuf[o + 1] = y;
+                            nodeBuf[o + 2] = col[0];
+                            nodeBuf[o + 3] = col[1];
+                            nodeBuf[o + 4] = col[2];
+                            nodeBuf[o + 5] = rev;
+                            count++;
+                        };
+
+                        for (let i = 0; i < 6; i++) {
+                            for (let j = i + 1; j < 6; j++) {
+                                const vx = cx[j] - cx[i];
+                                const vy = cy[j] - cy[i];
+                                const d = Math.hypot(vx, vy);
+                                if (d > Math.abs(cr[i] - cr[j]) && d < cr[i] + cr[j] && d > 0.0001) {
+                                    const invD = 1 / d;
+                                    const a = (cr[i] * cr[i] - cr[j] * cr[j] + d * d) * (0.5 * invD);
+                                    const h = Math.sqrt(Math.max(0, cr[i] * cr[i] - a * a));
+                                    const p2x = cx[i] + a * vx * invD;
+                                    const p2y = cy[i] + a * vy * invD;
+                                    const perpX = -vy * invD;
+                                    const perpY = vx * invD;
+
+                                    const ax = p2x + h * perpX;
+                                    const ay = p2y + h * perpY;
+                                    const bx = p2x - h * perpX;
+                                    const by = p2y - h * perpY;
+
+                                    const revA =
+                                        circleBloom(ax, ay, cx[i], cy[i], circleStarts[i], cProg[i], cRaw[i]) *
+                                        circleBloom(ax, ay, cx[j], cy[j], circleStarts[j], cProg[j], cRaw[j]);
+                                    const revB =
+                                        circleBloom(bx, by, cx[i], cy[i], circleStarts[i], cProg[i], cRaw[i]) *
+                                        circleBloom(bx, by, cx[j], cy[j], circleStarts[j], cProg[j], cRaw[j]);
+
+                                    pushNode(ax, ay, colorIdx, revA);
+                                    pushNode(bx, by, colorIdx + 1, revB);
+                                    colorIdx += 2;
+                                }
+                            }
+                        }
+
+                        for (let i = 0; i < 2; i++) {
+                            const ox = lineData[i * 4 + 0];
+                            const oy = lineData[i * 4 + 1];
+                            const dx = lineData[i * 4 + 2];
+                            const dy = lineData[i * 4 + 3];
+                            for (let j = 0; j < 6; j++) {
+                                const mx = ox - cx[j];
+                                const my = oy - cy[j];
+                                const b = mx * dx + my * dy;
+                                const c = mx * mx + my * my - cr[j] * cr[j];
+                                const disc = b * b - c;
+                                if (disc > 0) {
+                                    const s = Math.sqrt(disc);
+                                    const ax = ox + (-b + s) * dx;
+                                    const ay = oy + (-b + s) * dy;
+                                    const bx = ox + (-b - s) * dx;
+                                    const by = oy + (-b - s) * dy;
+
+                                    const revA =
+                                        lineBloom(ax, ay, ox, oy, dx, dy, aspect, lProg[i], lRaw[i]) *
+                                        circleBloom(ax, ay, cx[j], cy[j], circleStarts[j], cProg[j], cRaw[j]);
+                                    const revB =
+                                        lineBloom(bx, by, ox, oy, dx, dy, aspect, lProg[i], lRaw[i]) *
+                                        circleBloom(bx, by, cx[j], cy[j], circleStarts[j], cProg[j], cRaw[j]);
+
+                                    pushNode(ax, ay, colorIdx, revA);
+                                    pushNode(bx, by, colorIdx + 1, revB);
+                                    colorIdx += 2;
+                                }
+                            }
+                        }
+
+                        nodeCount = count;
+                    };
+
+                    // Slightly tighter pixel budget — virtually identical under 14-level IGN dithering + grain
+                    const MAX_PIXELS = 1600 * 900;
+                    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+                    let cachedVH = 1;
+                    let cachedMaxScroll = 0;
+                    let scrollVH = 0;
+                    let bottomShift = 0;
+                    let aspect = 1;
+                    let dirty = true;
+                    let rafId = 0;
+                    let startNow: number | null = null;
+
+                    const updateMetrics = () => {
+                        cachedVH = Math.max(1, window.innerHeight);
+                        cachedMaxScroll = Math.max(0, document.documentElement.scrollHeight - cachedVH);
+                        // Allow negative shift on zoomed-out/short viewports so the full horizon still lands at the bottom
+                        bottomShift = cachedMaxScroll / cachedVH - 1.24;
+                    };
+
+                    const updateScroll = () => {
+                        scrollVH = window.scrollY / cachedVH;
+                        dirty = true;
+                    };
+
+                    const resize = () => {
+                        const w = Math.max(1, window.innerWidth);
+                        const h = Math.max(1, window.innerHeight);
+                        const pixels = w * h;
+                        const scale = pixels > MAX_PIXELS ? Math.sqrt(MAX_PIXELS / pixels) : 1.0;
+
+                        canvas.width = Math.max(1, Math.floor(w * scale));
+                        canvas.height = Math.max(1, Math.floor(h * scale));
+                        aspect = canvas.width / canvas.height;
+                        gl.viewport(0, 0, canvas.width, canvas.height);
+                        updateMetrics();
+                        updateScroll();
+                        dirty = true;
+                    };
+
+                    const drawFrame = (now: number) => {
+                        if (startNow === null) startNow = now;
+                        const t = now * 0.001;
+                        const loadT = reducedMotion ? 10 : (now - startNow) * 0.001;
+                        updateNodes(t, loadT, aspect);
+
+                        // Pass 1: full-screen sky/clouds/moon/astrolabe rings/towers
+                        gl.useProgram(program);
+                        gl.uniform2f(resLoc, canvas.width, canvas.height);
+                        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+                        gl.enableVertexAttribArray(posLoc);
+                        gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+                        gl.disable(gl.BLEND);
+                        gl.uniform1f(timeLoc, t);
+                        gl.uniform1f(loadTimeLoc, loadT);
+                        gl.uniform1f(scrollVHLoc, scrollVH);
+                        gl.uniform1f(bottomShiftLoc, bottomShift);
+                        gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+                        // Pass 2: astrolabe intersection nodes as gl.POINTS
+                        if (nodeProgram && nodeCount > 0 && nodeVBO) {
+                            gl.useProgram(nodeProgram);
+                            gl.enable(gl.BLEND);
+                            gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+                            gl.uniform2f(nodeResLoc, canvas.width, canvas.height);
+                            gl.uniform1f(nodeScrollLoc, scrollVH);
+                            gl.uniform1f(nodeShiftLoc, bottomShift);
+                            gl.bindBuffer(gl.ARRAY_BUFFER, nodeVBO);
+                            gl.bufferData(gl.ARRAY_BUFFER, nodeBuf.subarray(0, nodeCount * 6), gl.DYNAMIC_DRAW);
+                            const STRIDE = 6 * 4;
+                            if (nodePosAttr >= 0) {
+                                gl.enableVertexAttribArray(nodePosAttr);
+                                gl.vertexAttribPointer(nodePosAttr, 2, gl.FLOAT, false, STRIDE, 0);
+                            }
+                            if (nodeColAttr >= 0) {
+                                gl.enableVertexAttribArray(nodeColAttr);
+                                gl.vertexAttribPointer(nodeColAttr, 3, gl.FLOAT, false, STRIDE, 2 * 4);
+                            }
+                            if (nodeRevAttr >= 0) {
+                                gl.enableVertexAttribArray(nodeRevAttr);
+                                gl.vertexAttribPointer(nodeRevAttr, 1, gl.FLOAT, false, STRIDE, 5 * 4);
+                            }
+                            gl.drawArrays(gl.POINTS, 0, nodeCount);
+                        }
+
+                        dirty = false;
+                    };
+
+                    const render = (now: number) => {
+                        if (dirty || !reducedMotion) {
+                            drawFrame(now);
+                        }
+                        rafId = requestAnimationFrame(render);
+                    };
+
+                    canvas.addEventListener("webglcontextlost", (e) => {
+                        e.preventDefault();
+                        if (rafId) {
+                            cancelAnimationFrame(rafId);
+                            rafId = 0;
+                        }
+                        document.documentElement.classList.add("scene-ready");
+                    });
+
+                    window.addEventListener("scroll", updateScroll, { passive: true });
+                    window.addEventListener("resize", resize, { passive: true });
+                    document.addEventListener("visibilitychange", () => {
+                        if (document.hidden) {
+                            cancelAnimationFrame(rafId);
+                            rafId = 0;
+                        } else if (!rafId) {
+                            rafId = requestAnimationFrame(render);
+                        }
+                    });
+
+                    resize();
+                    // Render initial frame synchronously, then release entrance animations together at t = 0
+                    drawFrame(performance.now());
+                    startNow = null;
+                    requestAnimationFrame(() => {
+                        document.documentElement.classList.add("scene-ready");
+                    });
+                    rafId = requestAnimationFrame(render);
+                }
+            }
+        }
+    }
+</script>

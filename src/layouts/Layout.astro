@@ -1,0 +1,69 @@
+---
+import "@fontsource/spectral/latin-300.css";
+import "@fontsource/spectral/latin-300-italic.css";
+import "@fontsource/spectral/latin-400.css";
+import "@fontsource/spectral/latin-400-italic.css";
+import "@fontsource/instrument-sans/latin-400.css";
+import "@fontsource/instrument-sans/latin-500.css";
+import "../styles/global.css";
+import SkyCanvas from "../components/SkyCanvas.astro";
+import Header from "../components/Header.astro";
+
+interface Props {
+    title?: string;
+    description?: string;
+}
+
+const {
+    title = "tropical@cyclone ~>",
+    description = "I poke at computers for fun. Embedded systems, reverse-engineering, robotics, and design.",
+} = Astro.props;
+---
+
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <meta name="description" content={description} />
+        <meta name="color-scheme" content="dark" />
+        <meta name="theme-color" content="#bfa7e6" />
+        <link rel="canonical" href="https://tropical.sh/" />
+        <meta property="og:site_name" content="tropical's site" />
+        <meta property="og:title" content={title} />
+        <meta property="og:description" content={description} />
+        <meta property="og:type" content="website" />
+        <meta property="og:url" content="https://tropical.sh/" />
+        <meta property="og:image" content="https://tropical.sh/opengraph/banner.png" />
+        <meta property="og:image:type" content="image/png" />
+        <meta property="og:image:width" content="2400" />
+        <meta property="og:image:height" content="1260" />
+        <meta name="twitter:card" content="summary_large_image" />
+        <meta name="twitter:title" content={title} />
+        <meta name="twitter:description" content={description} />
+        <meta name="twitter:image" content="https://tropical.sh/opengraph/banner.png" />
+        <title>{title}</title>
+        <link rel="icon" type="image/png" href="/branding/vanda.png" />
+        <script is:inline>
+            document.documentElement.classList.add("has-js");
+            window.setTimeout(() => {
+                document.documentElement.classList.add("scene-ready");
+            }, 1000);
+
+            if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+                let titleBlink = false;
+                window.setInterval(() => {
+                    titleBlink = !titleBlink;
+                    document.title = titleBlink ? "tropical@cyclone ~> _" : "tropical@cyclone ~>";
+                }, 500);
+            }
+        </script>
+    </head>
+    <body>
+        <SkyCanvas />
+        <Header />
+        <main>
+            <slot />
+        </main>
+    </body>
+</html>

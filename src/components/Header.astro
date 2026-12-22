@@ -1,0 +1,82 @@
+---
+---
+
+<header>
+    <a href="#top" class="brand">
+        <img width="16" height="16" src="/branding/vanda.png" />
+        Tropical
+    </a>
+    <nav aria-label="Primary">
+        <a href="#stuff">my stuff</a>
+        <a class="underline-link" href="https://tropical.nekoweb.org/" target="_blank" rel="noreferrer noopener">other site</a>
+    </nav>
+</header>
+
+<style>
+    header {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        z-index: 10;
+        max-width: var(--page-width);
+        margin: 0 auto;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: clamp(20px, 3vw, 32px) var(--page-pad);
+        pointer-events: none;
+        mix-blend-mode: difference;
+    }
+
+    header a {
+        pointer-events: auto;
+        color: rgba(255, 255, 255, 0.72);
+        text-decoration: none;
+        transition: color 0.25s ease, border-color 0.25s ease;
+    }
+
+    header a:hover {
+        color: #fff;
+    }
+
+    header a.underline-link {
+        border-bottom-color: rgba(255, 255, 255, 0.36);
+    }
+
+    header a.underline-link:hover {
+        border-bottom-color: #fff;
+    }
+
+    header a.brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-family: var(--font-display);
+        font-style: normal;
+        font-weight: 400;
+        font-size: 1.8rem;
+        line-height: 1;
+        letter-spacing: 0.01em;
+        color: var(--fg);
+    }
+
+    header a.brand:hover {
+        color: var(--fg-muted);
+    }
+
+    .brand img {
+        display: block;
+        flex-shrink: 0;
+        transform: translateY(-2px);
+    }
+
+    nav {
+        display: flex;
+        align-items: baseline;
+        gap: clamp(20px, 2.5vw, 32px);
+        font-size: 1.3rem;
+        letter-spacing: 0.04em;
+        text-transform: lowercase;
+    }
+</style>

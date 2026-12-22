@@ -1,0 +1,67 @@
+---
+import type { Project } from "../data/projects";
+
+interface Props {
+    project: Project;
+    index: number;
+}
+
+const { project, index } = Astro.props;
+---
+
+<li class="project stagger-in" style={`--animation-stagger-delay: ${index * 100}ms`}>
+    <h3>{project.title}</h3>
+    <p>{project.description}</p>
+    <div class="project-links">
+        {project.links.map((link) => (
+            <a class="underline-link" href={link.href} target="_blank" rel="noreferrer noopener">
+                {link.label}
+            </a>
+        ))}
+    </div>
+</li>
+
+<style>
+    .project {
+        display: flex;
+        flex-direction: column;
+        border-radius: 4px;
+        background: rgba(255, 255, 255, 0.05);
+        padding: 24px;
+    }
+
+    h3 {
+        font-family: var(--font-display);
+        font-weight: 400;
+        font-size: 2.1rem;
+        line-height: 1.25;
+        color: var(--fg);
+        margin-bottom: 8px;
+    }
+
+    p {
+        font-size: 1.4rem;
+        line-height: 1.62;
+        color: var(--fg-muted);
+        flex: 1;
+    }
+
+    .project-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 20px;
+        margin-top: 16px;
+        font-size: 1.3rem;
+        letter-spacing: 0.02em;
+    }
+
+    .project-links a {
+        color: var(--fg-muted);
+        border-bottom-color: var(--rule);
+    }
+
+    .project-links a:hover {
+        color: var(--fg);
+        border-bottom-color: var(--fg);
+    }
+</style>
