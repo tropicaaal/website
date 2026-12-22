@@ -15,17 +15,20 @@ function spglslRawPlugin() {
             const result = await spglslAngleCompile({
                 mainFilePath: filePath,
                 mainSourceCode: source,
-                compileMode: "Validate",
+                compileMode: "Optimize",
                 minify: true,
-                mangle: false,
+                mangle: true,
             });
 
             if (!result.valid || !result.output) {
                 throw new SpglslAngleCompileError(result);
             }
 
+            // spglsl Optimize strips `=0` from for-loop counters, which WebGL 1 (GLSL ES 1.00) rejects
+            const output = result.output.replace(/\bfor\(int (\w+);/g, "for(int $1=0;");
+
             return {
-                code: `export default ${JSON.stringify(result.output)};`,
+                code: `export default ${JSON.stringify(output)};`,
                 map: null,
             };
         },
