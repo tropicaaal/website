@@ -88,6 +88,10 @@ a[target="_blank"]:not(.social-link)::after {
     text-decoration: none;
 }
 
+.social-link {
+    text-transform: lowercase;
+}
+
 @keyframes slide {
     0% {
         opacity: 0;
